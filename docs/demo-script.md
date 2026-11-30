@@ -10,8 +10,8 @@ The headline to land: **same app, one line changed, smaller target.**
 "This is Acme Insurance. It is a small but real application: a Node.js front end,
 a .NET pricing service and a PostgreSQL database, running on OpenShift."
 
-Open the site. Point at the "Under the hood" panel: both services say UBI, both have
-a shell and a package manager in the image.
+Open the site. Point at the "Under the hood" panel: both services say UBI, and both
+have a shell and an OS package manager (`microdnf`, `rpm`) in the image.
 
 ## 2. Buy a policy (2 minutes)
 
@@ -37,11 +37,18 @@ numeric non-root user, nothing installed at run time.
 scripts/demo.sh hardened
 ```
 
-Refresh. The panel now says Red Hat Hardened Images, no shell, no package manager.
-Buy another policy to show the application behaves the same.
+Refresh. The panel now says Red Hat Hardened Images. The OS package manager is gone
+from both services, and the .NET service has no shell at all. Buy another policy to
+show the application behaves the same.
 
-Optional: `oc rsh deployment/web` fails because there is no shell. That is the point,
-and it is also the cost. Show `oc debug` or an ephemeral debug container as the answer.
+Say the Node.js part before someone else does: "The hardened Node.js image keeps bash
+and npm, for compatibility with the standard Node.js image. What's gone is the OS
+package manager, and most of the packages around the runtime. The scan numbers show
+how much that matters."
+
+Optional: `oc rsh deployment/quote-api` fails because there is no shell. That is the
+point, and it is also the cost. Show `oc debug` or an ephemeral debug container as the
+answer.
 
 ## 5. Show the numbers (2 minutes)
 

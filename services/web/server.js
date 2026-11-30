@@ -8,7 +8,7 @@
 // =============================================================================
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync } from "node:fs";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -45,6 +45,17 @@ function sendJson(res, status, value) {
   send(res, status, JSON.stringify(value), { "Content-Type": TYPES[".json"], "Cache-Control": "no-store" });
 }
 
+// "bash" if /bin/sh is a link to bash, "sh" if it is its own file, null if none.
+function shellName() {
+  for (const p of ["/bin/sh", "/usr/bin/sh", "/bin/bash", "/usr/bin/bash"]) {
+    try {
+      const target = lstatSync(p).isSymbolicLink() ? readlinkSync(p) : p;
+      return target.split("/").pop();
+    } catch { /* not present */ }
+  }
+  return null;
+}
+
 function selfInfo() {
   return {
     service: "web",
@@ -52,8 +63,12 @@ function selfInfo() {
     os: `${process.platform} ${process.arch}`,
     baseImage: process.env.BASE_IMAGE || "unknown",
     baseCreated: process.env.BASE_CREATED || "unknown",
-    hasShell: existsSync("/bin/sh") || existsSync("/usr/bin/sh"),
-    hasPackageManager: ["/usr/bin/dnf", "/usr/bin/microdnf", "/usr/bin/rpm", "/usr/bin/npm", "/usr/local/bin/npm"].some(existsSync),
+    // Name what is present, rather than a bare yes or no. The hardened Node.js
+    // image keeps bash and npm (for compatibility with the upstream Node.js
+    // image) but has no OS package manager; UBI has all three.
+    shell: shellName(),
+    osPackageManager: ["dnf", "microdnf", "rpm"].filter((p) => existsSync(`/usr/bin/${p}`)),
+    npm: ["/usr/bin/npm", "/usr/local/bin/npm"].some(existsSync),
     runsAsRoot: typeof process.getuid === "function" ? process.getuid() === 0 : false,
   };
 }

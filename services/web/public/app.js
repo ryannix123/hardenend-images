@@ -153,8 +153,16 @@
     el.appendChild(base); el.appendChild(h); el.appendChild(rt);
     if (!info.error) {
       var dl = document.createElement("dl");
-      row(dl, "Shell in the image", info.hasShell ? "Yes" : "No", info.hasShell ? "yes" : "no");
-      row(dl, "Package manager", info.hasPackageManager ? "Yes" : "No", info.hasPackageManager ? "yes" : "no");
+      // Newer builds name what they found; older ones only say yes or no.
+      var shell = "shell" in info ? info.shell : (info.hasShell ? "Yes" : null);
+      row(dl, "Shell", shell || "None", shell ? "yes" : "no");
+      if ("osPackageManager" in info) {
+        var pm = (info.osPackageManager || []).join(", ");
+        row(dl, "OS package manager", pm || "None", pm ? "yes" : "no");
+      } else {
+        row(dl, "Package manager", info.hasPackageManager ? "Yes" : "No", info.hasPackageManager ? "yes" : "no");
+      }
+      if (typeof info.npm === "boolean") row(dl, "npm", info.npm ? "Included" : "None", info.npm ? "yes" : "no");
       if (info.baseCreated && info.baseCreated !== "unknown") row(dl, "Base image built", age(info.baseCreated));
       if (typeof info.runsAsRoot === "boolean") row(dl, "Runs as root", info.runsAsRoot ? "Yes" : "No", info.runsAsRoot ? "yes" : "no");
       el.appendChild(dl);

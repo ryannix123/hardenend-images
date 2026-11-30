@@ -43,12 +43,13 @@ The exposure is not the hard part. The waiting is.
 
 ### 1. Shrink: Hardened Images
 
-A hardened image carries the runtime and little else. No shell. No package manager.
+A hardened image carries the runtime and little else. There is no OS package manager,
+and most hardened images have no shell. Not all: the Node.js image keeps bash and npm,
+for compatibility with the upstream Node.js image. The .NET image has neither.
 
 That matters twice. There is **less to patch**, because a package that is not in the
-image cannot have a CVE filed against your workload. And there is **less to use**,
-because an attacker who finds a way in has no shell to run and no package manager to
-pull tools with.
+image cannot have a CVE filed against your workload. And there is **less to use**: an
+attacker who finds a way in has fewer tools, and no `dnf` or `rpm` to pull in more.
 
 In this demo the cost of getting there is one line. Each service has two files,
 `Containerfile` and `Containerfile.hardened`, identical except for the final `FROM`:
@@ -61,8 +62,8 @@ The pipeline fails if they ever differ by more than that. Same code, same build,
 tests, different base.
 
 You do not have to take the claim on trust. The site's "Under the hood" panel reads
-the facts live from the running containers: which base, whether a shell is present,
-whether a package manager is present, whether the process runs as root. Switch builds
+the facts live from the running containers: which base, which shell and which package
+managers are present, and whether the process runs as root. Switch builds
 and watch the answers change.
 
 ### 2. Know: Dependabot
@@ -248,6 +249,10 @@ set the `QUAY_USERNAME` and `QUAY_PASSWORD` secrets in GitHub.
 ## What this demo does not claim
 
 A demo that oversells gets found out in the first technical question. So:
+
+- **"Distroless" varies by image.** The hardened .NET image has no shell and no package
+  manager. The hardened Node.js image has no OS package manager but keeps bash and npm.
+  The panel names exactly what each image contains, so nobody has to take our word.
 
 - **Hardened images reduce what surrounds the runtime, not the runtime.** A flaw in
   .NET or Node.js itself still needs a patched image and a rebuild, on either base.

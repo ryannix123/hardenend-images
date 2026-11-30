@@ -41,10 +41,22 @@ app.MapGet("/api/info", () => Results.Ok(new
     os = RuntimeInformation.OSDescription,
     baseImage = Environment.GetEnvironmentVariable("BASE_IMAGE") ?? "unknown",
     baseCreated = Environment.GetEnvironmentVariable("BASE_CREATED") ?? "unknown",
-    hasShell = File.Exists("/bin/sh") || File.Exists("/usr/bin/sh"),
-    hasPackageManager = File.Exists("/usr/bin/dnf") || File.Exists("/usr/bin/microdnf") || File.Exists("/usr/bin/rpm"),
+    shell = ShellName(),
+    osPackageManager = new[] { "dnf", "microdnf", "rpm" }.Where(p => File.Exists($"/usr/bin/{p}")).ToArray(),
     runsAsRoot = RunsAsRoot(),
 }));
+
+// "bash" if /bin/sh is a link to bash, "sh" if it is its own file, null if none.
+static string? ShellName()
+{
+    foreach (var p in new[] { "/bin/sh", "/usr/bin/sh", "/bin/bash", "/usr/bin/bash" })
+    {
+        var info = new FileInfo(p);
+        if (!info.Exists) continue;
+        return Path.GetFileName(info.LinkTarget ?? p);
+    }
+    return null;
+}
 
 // Reads the real user ID from the kernel, so it works without a shell, without
 // /etc/passwd entries and under OpenShift's random UIDs. Null if unreadable.
