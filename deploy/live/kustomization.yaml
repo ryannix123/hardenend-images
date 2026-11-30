@@ -18,7 +18,7 @@ resources:
 images:
   - name: acme-web
     newName: quay.io/ryan_nix/acme-insurance
-    newTag: web-hardened-latest
+    digest: sha256:fc96f549fa973106f4b77e1caf8ace77cd1c82e71e7bf43d7967bb0d9893dfd2  # web-hardened-latest promoted 2026-11-30
   - name: acme-quote-api
     newName: quay.io/ryan_nix/acme-insurance
-    newTag: quote-api-hardened-latest
+    digest: sha256:306b8adbbec44135d31e9cc7fc86b7fd3e0375fb7d7a6526a1e4a975b50a239e  # quote-api-hardened-latest promoted 2026-11-30
