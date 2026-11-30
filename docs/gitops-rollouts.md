@@ -1,35 +1,47 @@
-# Blue-green with Argo CD and Argo Rollouts
+# Act 2 setup: OpenShift GitOps on your own cluster
 
-This is the "ship it without the change window" part of the demo. The one-command
-deploy in the README still works on its own and needs none of this.
+One-time setup for the GitOps path (Argo CD and Argo Rollouts), which Act 2 of the
+demo runs on. You need cluster administrator rights, so this is for a cluster you
+control, not the Developer Sandbox. The talk track is in
+[remediation-demo.md](remediation-demo.md).
 
 ## Who does what
 
-| Tool | Job in this demo |
-|---|---|
-| Argo CD | Makes the cluster match Git. Every change is a commit. |
-| Argo Rollouts | Runs the new build beside the old one, tests it, and switches traffic only when it is allowed to. |
+| Tool | Job | Customer already owns it? |
+|---|---|---|
+| Dependabot | Notices Red Hat published a newer base image and opens a pull request | Yes, with GitHub |
+| GitHub Actions | Builds, scans, comments on the pull request, and writes the new image digest to Git | Yes, with GitHub |
+| Argo CD | Makes the cluster match Git | Yes: OpenShift GitOps is included with OpenShift |
+| Argo Rollouts | Runs the new build beside the old one, smoke-tests it, switches traffic only when allowed | Yes: part of OpenShift GitOps |
 
-Both ship with the OpenShift GitOps operator. There is nothing else to install.
+## How a change reaches production
 
-Blue is whatever is live. Green is the build you just committed. In this walk-through
-blue is the UBI build and green is the Hardened Images build.
+```
+merge ──> build ──> promote workflow ──> commit to deploy/live ──> Argo CD sync ──> Argo Rollouts
+          (push       (looks up the        (exact image           (cluster          (start beside live,
+          to Quay)    newest digest)       digests)               matches Git)      smoke test, preview,
+                                                                                    promote)
+```
+
+- `deploy/live/kustomization.yaml` names the **exact image digest** each service
+  runs. Nobody edits those lines by hand: `.github/workflows/promote.yml` writes them
+  after every merge to main, as a commit you can read.
+- `deploy/live/BASE` says which build gets promoted: `hardened` or `ubi`. Change it and
+  push to move production to the other build. That is Act 1's switch, done the GitOps way.
+- Nightly rebuilds are not promoted automatically. Production changes when someone
+  merges something. To promote a nightly build, run the promote workflow by hand.
 
 ## Two gates
-
-A new build has to pass two gates before every customer is on it.
 
 | Gate | Where | What it is |
 |---|---|---|
 | **Machine** | both services | A smoke test calls the new build from inside the project. If it fails, the rollout aborts and customers never see it. |
-| **Human** | `web` only | After the smoke test passes, the front end waits. A person opens the preview URL, looks, and promotes. |
+| **Human** | `web` only | After the smoke test passes, the front end waits at a preview URL until a person promotes it. |
 
-The pricing service has only the machine gate, so it promotes on its own. The front
-end has both. That shows the two styles side by side; in real use you choose per service.
+The pricing service promotes itself once its test passes; the front end waits. That
+shows both styles side by side. In real use you choose per service.
 
 ## One-time setup
-
-You need cluster administrator rights for steps 1 and 2.
 
 ```bash
 # 1. Install the Red Hat OpenShift GitOps operator from OperatorHub, then turn on
@@ -48,95 +60,53 @@ oc create secret generic acme-db -n acme-insurance \
 # 3. Point Argo CD at the repository (edit repoURL in the file first if you forked it):
 oc apply -f gitops/application.yaml
 
-# 4. Find the two URLs: live, and preview:
+# 4. Find the two URLs, live and preview:
 oc get route -n acme-insurance -o custom-columns=NAME:.metadata.name,HOST:.spec.host
 ```
 
-For a nicer view of a rollout, install the CLI plugin (`brew install argoproj/tap/kubectl-argo-rollouts`)
-and keep this running in a second terminal:
+In GitHub, the promote workflow needs to push to `main`. If `main` is protected, allow
+GitHub Actions to push, or have the workflow open a pull request instead (ask me).
+
+The CLI plugin makes rollouts easy to watch. Keep this in a second terminal:
 
 ```bash
+brew install argoproj/tap/kubectl-argo-rollouts
 oc argo rollouts get rollout web -n acme-insurance --watch
 ```
 
-## Ship a build
-
-Argo CD watches `deploy/live`. That directory holds one line that names the build to
-run. Change the line, commit, push.
+## Promote, abort, roll back
 
 ```bash
-sed -i '' 's#overlays/ubi#overlays/hardened#' deploy/live/kustomization.yaml   # macOS; drop the '' on Linux
-git commit -am "Move to the Hardened Images build" && git push
+oc argo rollouts promote web -n acme-insurance   # the human gate: go
+oc argo rollouts abort web -n acme-insurance     # before promoting: no, keep the old build
+git revert --no-edit <promote commit> && git push   # after promoting: go back
 ```
 
-What happens next, without anyone touching the cluster:
+Without the plugin, use the **Resume** and **Abort** actions on the `web` Rollout in
+the Argo CD UI.
 
-1. Argo CD sees the commit and syncs it.
-2. Argo Rollouts starts the new build **beside** the old one. Customers are still on the old one.
-3. The smoke test runs against the new build.
-4. The pricing service passes and switches over on its own.
-5. The front end passes and **waits**, with the new build reachable at the preview URL.
+A revert to one of the last three builds skips the smoke test and the pause
+(`rollbackWindow`), and the old pods are kept for ten minutes after a promotion, so
+going back is a traffic switch, not a rebuild.
 
-Then a person decides:
+## Things to know
 
-```bash
-oc argo rollouts promote web -n acme-insurance     # go
-oc argo rollouts abort web -n acme-insurance       # or: no, stay on the old build
-```
-
-(Without the plugin, open the `web` Rollout in the Argo CD UI and use its **Resume** action.)
-
-## Roll back
-
-```bash
-git revert --no-edit HEAD && git push
-```
-
-The old build is kept running for ten minutes after a promotion, so within that window
-going back is a traffic switch, not a redeploy. After ten minutes it still works; it
-just has to start the old pods again first.
-
-## Talk track
-
-1. **Start on blue.** Open the live URL. "Under the hood" shows UBI on both services,
-   with a shell and a package manager in each image.
-2. **Commit.** Change the one line and push. Show the commit in Argo CD: an author, a
-   message, a one-line diff. That is the whole change record.
-3. **Nothing happens to customers.** Refresh the live URL. The front end is still UBI.
-   The pricing service card has already changed to Hardened Images: it passed its
-   smoke test and switched over, and nobody noticed.
-4. **Preview.** Open the preview URL. Same application, both services on Hardened
-   Images, no shell, no package manager, running in production before any customer
-   sees it.
-5. **Promote.** One command. Refresh the live URL: both cards now say Hardened Images.
-6. **Roll back.** `git revert`, push. Traffic returns to the old build in seconds
-   because it never went away.
-
-The line to land: *when going back takes seconds, you no longer need a change window
-to ship a security fix.*
-
-## Things to know before presenting
-
-- **Not tested.** These manifests have not been applied to a cluster. Run the full
-  sequence once before showing it to anyone.
-- **Check the Rollouts scope.** `gitops/rolloutmanager.yaml` creates the default,
-  cluster-wide Argo Rollouts instance in `openshift-gitops`. If the `web` Rollout sits
-  with no status after Argo CD syncs, the instance is not watching the project; see
-  "Using a cluster-scoped Argo Rollouts instance" in the OpenShift GitOps documentation
-  for your version.
-- **The first sync is not a rollout.** There is nothing to compare against, so the
-  first build goes straight to live with no smoke test and no pause.
-- **A rebuilt `-latest` image does not start a rollout.** A rollout starts when the
-  manifest in Git changes. In real use the pipeline writes each new image digest into
-  Git, and that commit is what ships the fix. Here the switch between the two overlays
-  stands in for that commit.
-- **The smoke test is deliberately small.** It checks that the new build answers and,
-  for the pricing service, that it can reach the database. A real one would exercise a
-  quote. Argo Rollouts can also gate on metrics such as error rate from Prometheus.
-- **The two services roll out independently.** For a short time the live front end
-  (old build) calls the new pricing service. That is harmless here because both builds
-  behave the same, and it is worth saying if someone asks.
-- **Do not use `oc set image` on this path.** Argo CD would put it back. Git is the
-  only way in, which is the point.
-- **Secrets.** Creating the database Secret by hand keeps the demo simple. A real
-  GitOps setup would use Sealed Secrets or the External Secrets Operator.
+- **Not tested on a cluster yet.** Run the whole sequence once before presenting.
+- **Argo CD polls Git about every three minutes.** Click **Refresh** on the
+  Application to skip the wait on stage.
+- **The first sync is not a rollout.** With nothing to compare against, the first
+  build goes straight to live, with no smoke test and no pause.
+- **Rollouts scope.** `gitops/rolloutmanager.yaml` creates the default cluster-wide
+  instance in `openshift-gitops`. If the `web` Rollout sits with no status after a sync,
+  the instance is not watching the project: check the operator's
+  `CLUSTER_SCOPED_ARGO_ROLLOUTS_NAMESPACES` setting for your version.
+- **Argo CD permissions.** The `managed-by` label gives the default Argo CD instance
+  admin rights in the project. If the sync fails on the Rollout or AnalysisTemplate
+  kinds, that instance needs rights to the `argoproj.io` resources there.
+- **The two services roll out independently.** For a short time the live front end can
+  call the new pricing service. Both behave the same, so it is harmless, and worth
+  saying if asked.
+- **Do not use `oc set image` or `scripts/demo.sh` here.** Argo CD puts it back. Git
+  is the only way in, which is the point.
+- **Secrets.** The database Secret is created by hand to keep the demo simple. A real
+  setup would use Sealed Secrets or the External Secrets Operator.

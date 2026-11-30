@@ -1,0 +1,105 @@
+# =============================================================================
+# Acme Insurance demo: promote the newest build to the live environment
+#
+# Runs after every successful build of main (for example, after you merge a
+# Dependabot pull request). It looks up the newest image digest for each
+# service on Quay and writes it into deploy/live/kustomization.yaml as a
+# commit. Argo CD syncs that commit; Argo Rollouts smoke-tests the new build
+# beside the live one and, for the front end, waits for a person to promote.
+#
+# Which build is promoted, UBI or Hardened Images, comes from deploy/live/BASE.
+# Pushing a change to that file runs this workflow too.
+#
+# Nightly rebuilds are NOT promoted automatically: production changes when
+# someone merges something, not because a clock ticked. Run this workflow by
+# hand to promote a nightly build.
+#
+# The commit is made with GITHUB_TOKEN, which by design does not trigger
+# other workflows, so there is no loop.
+# =============================================================================
+name: Promote to live
+
+on:
+  workflow_run:
+    workflows: ["Build, scan and compare"]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ["deploy/live/BASE"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: promote
+  cancel-in-progress: false
+
+env:
+  REPO: quay.io/ryan_nix/acme-insurance
+  LIVE: deploy/live/kustomization.yaml   # rewritten by scripts/set-live-images.py
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v5
+        with:
+          ref: main
+
+      - name: Write the newest digests to deploy/live
+        id: write
+        run: |
+          set -euo pipefail
+          BASE=$(tr -d '[:space:]' < deploy/live/BASE)
+          [[ "$BASE" == ubi || "$BASE" == hardened ]] || { echo "::error::deploy/live/BASE must say ubi or hardened"; exit 1; }
+
+          args=()
+          for svc in web quote-api; do
+            tag="${svc}-${BASE}-latest"
+            digest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://${REPO}:${tag}")
+            [[ "$digest" == sha256:* ]] || { echo "::error::no digest for ${REPO}:${tag}"; exit 1; }
+            args+=("${svc}=${tag}@${digest}")
+          done
+
+          echo "Before:"; python3 scripts/set-live-images.py --show
+          changed=$(python3 scripts/set-live-images.py "${args[@]}")
+          if [[ -z "$changed" ]]; then
+            echo "Nothing to promote: the newest builds are already live."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Promoting:"; echo "$changed"
+          {
+            echo "changed=true"
+            echo "title=Promote $(paste -sd, <<<"$changed" | sed 's/,/, /g')"
+          } >> "$GITHUB_OUTPUT"
+          git diff
+
+      - name: Commit and push
+        if: steps.write.outputs.changed == 'true'
+        env:
+          TITLE: ${{ steps.write.outputs.title }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          SOURCE_MSG: ${{ github.event.workflow_run.head_commit.message || 'manual promotion' }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$LIVE"
+          git commit -q -F - <<MSG
+          ${TITLE}
+
+          Built from ${SOURCE_SHA:0:8}: $(head -1 <<<"${SOURCE_MSG}")
+          MSG
+          for attempt in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          echo "::error::could not push the promotion commit"; exit 1

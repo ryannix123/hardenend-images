@@ -1,11 +1,24 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-# Argo CD watches this directory. To ship a different build, change the one
-# line below, commit and push. Argo CD syncs it and Argo Rollouts does the
-# blue-green rollout.
+# Argo CD watches this directory. It names the exact image each service runs.
 #
-#   ../rollouts/overlays/ubi        the UBI build
-#   ../rollouts/overlays/hardened   the Red Hat Hardened Images build
+# You do not edit the images below by hand. After every merge to main, the
+# promote workflow (.github/workflows/promote.yml) looks up the newest build on
+# Quay and writes its digest here as a commit. That commit is what Argo CD syncs
+# and Argo Rollouts rolls out, so every change to production has an author, a
+# timestamp and a diff.
+#
+# Which build gets promoted, UBI or Hardened Images, is set in the BASE file
+# next to this one. Change it, push, and the promote workflow does the rest.
 resources:
-  - ../rollouts/overlays/ubi
+  - ../rollouts/base
+
+# Until the first promotion these point at tags; after it, at digests.
+images:
+  - name: acme-web
+    newName: quay.io/ryan_nix/acme-insurance
+    newTag: web-hardened-latest
+  - name: acme-quote-api
+    newName: quay.io/ryan_nix/acme-insurance
+    newTag: quote-api-hardened-latest

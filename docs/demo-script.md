@@ -1,4 +1,7 @@
-# Ten-minute talk track
+# Act 1: Smaller target (ten-minute talk track)
+
+Runs anywhere the one-command deploy runs, including the Developer Sandbox.
+Act 2, the remediation, is in `remediation-demo.md`.
 
 The headline to land: **same app, one line changed, smaller target.**
 
@@ -31,7 +34,7 @@ numeric non-root user, nothing installed at run time.
 ## 4. Switch live (2 minutes)
 
 ```bash
-scripts/demo.sh switch hardened
+scripts/demo.sh hardened
 ```
 
 Refresh. The panel now says Red Hat Hardened Images, no shell, no package manager.
@@ -56,10 +59,8 @@ out what that is worth for you is to try it on one of your own services for a sp
 
 ## Where this connects
 
-- **Remediation.** To show a real CVE fix arriving as a pull request and rolling out,
-  see `remediation-demo.md`.
-- **Argo CD and Argo Rollouts.** For a blue-green version of step 4, driven by a Git
-  commit, smoke-tested and previewed before customers see it, see `gitops-rollouts.md`.
+- **Act 2.** A real critical CVE fixed through Dependabot, Argo CD and Argo Rollouts:
+  `remediation-demo.md`.
 - **Patch on build.** The nightly rebuild in the pipeline is that pattern.
 - **Advanced Cluster Security.** Point ACS at the `acme-insurance` namespace to show
   both variants side by side, and use the network policies as the "fence" example.

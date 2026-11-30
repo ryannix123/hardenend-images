@@ -5,8 +5,16 @@ you run is exposed, and how quickly can you safely ship the fix?**
 
 This repository is a working answer to both. It is a small car insurance application
 (get a quote, buy a policy) built twice from the same commit: once on Red Hat UBI and
-once on Red Hat Hardened Images. You can deploy it in one command, switch between the
-two while people watch, and follow a base image fix from pull request to production.
+once on Red Hat Hardened Images. It is a demo in two acts:
+
+| Act | Objective | Where it runs |
+|---|---|---|
+| **1. Smaller target** | Show why Hardened Images beat UBI: same code, one line apart, far less to patch | Anywhere, including the Developer Sandbox. [Talk track](docs/demo-script.md) |
+| **2. Faster fix** | Take a real critical CVE (node2shell, CVE-2026-111497) out of production quickly and safely, with tools the customer already owns | A cluster with OpenShift GitOps. [Runbook](docs/remediation-demo.md) |
+
+The bridge between them, said honestly: Hardened Images would not have prevented
+node2shell, because it is in Node.js itself. They make it one finding among a handful
+instead of one among dozens. Then the pipeline pulls it out.
 
 "Acme Insurance" is fictional. The pricing is invented and no real policies are sold.
 
@@ -63,8 +71,12 @@ A smaller image still needs fixes. The question is how you find out.
 
 Dependabot watches the base images, the NuGet package and the pipeline's own actions.
 When Red Hat publishes a rebuilt base image, Dependabot opens a pull request. The
-pipeline builds it, generates an SBOM and scans it before anyone merges. The person
-approving sees one small diff and a scan result, not a spreadsheet of findings.
+pipeline builds it, scans it, and comments on the pull request with exactly which
+CVEs merging it removes from what is running. The person approving sees a one-line
+diff and a list of CVE IDs, not a spreadsheet of findings.
+
+Dependabot does not know about the CVE; it knows a newer build exists. **You don't
+track the CVE. You track the fix.**
 
 Nobody has to be watching a security feed. Nobody has to remember to rebuild. A
 nightly rebuild runs as a backstop.
@@ -74,9 +86,11 @@ nightly rebuild runs as a backstop.
 A fix that is built but not deployed protects nobody. This is where most of the
 waiting happens, because a normal release replaces the running version and hopes.
 
-Here, Argo CD makes the cluster match Git, so every change is a commit with an author
-and a diff. Argo Rollouts runs the new build beside the old one and moves customers
-only when it is allowed to. Both ship with OpenShift GitOps.
+Here, after every merge a workflow writes the new image digest into Git. Argo CD makes
+the cluster match Git, so every change to production is a commit with an author, a
+timestamp and a diff. Argo Rollouts runs the new build beside the old one and moves
+customers only when it is allowed to. Both come with OpenShift GitOps, which is
+included with OpenShift.
 
 | Step | What customers see | What happens |
 |---|---|---|
@@ -89,16 +103,16 @@ only when it is allowed to. Both ship with OpenShift GitOps.
 When rollback takes seconds and costs nothing, you stop needing a change window to
 ship a security fix.
 
-Setup and a talk track are in [docs/gitops-rollouts.md](docs/gitops-rollouts.md).
+Setup is in [docs/gitops-rollouts.md](docs/gitops-rollouts.md).
 
 ## What a CVE looks like with all three
 
 1. Red Hat publishes a rebuilt base image with the fix.
 2. Dependabot opens a pull request the next morning. The pipeline has already built
    and scanned it.
-3. A person reads a one-line diff and a clean scan, and merges.
-4. That commit starts a rollout. The new build is smoke-tested and previewed beside
-   the live one, then promoted.
+3. A person reads a one-line diff and the list of CVEs it removes, and merges.
+4. The pipeline writes the new digest to Git. Argo CD syncs it, and the new build is
+   smoke-tested and previewed beside the live one, then promoted.
 5. If anything looks wrong, one `git revert` puts traffic back.
 
 Two human decisions, merge and promote, both small. The rest is automation.
@@ -106,15 +120,18 @@ Two human decisions, merge and promote, both small. The rest is automation.
 If the flaw is in a package the hardened image never shipped, there is no step 1.
 Nothing to fix is the fastest fix there is.
 
-## See it in five minutes
+## Act 1 in five minutes
 
 One file, one command. It deploys the front end, the pricing service and PostgreSQL
 into whatever project you are logged in to. There is nothing to edit, no project name
 to pass, and the database password is generated for you.
 
 ```bash
-oc process -f deploy/acme-insurance.yaml | oc apply -f -
+scripts/demo.sh deploy
 ```
+
+That runs `oc process -f deploy/acme-insurance.yaml | oc apply -f -` for you, from any
+directory, and keeps the database password if you run it again.
 
 No clone needed either; point it at the file on GitHub:
 
@@ -134,20 +151,15 @@ then creates its own tables.
 Switch between the two builds while the audience watches:
 
 ```bash
-scripts/demo.sh switch hardened     # and: scripts/demo.sh switch ubi
-scripts/demo.sh status              # which build each service runs, and how old its base is
+scripts/demo.sh hardened     # switch to Hardened Images
+scripts/demo.sh ubi          # and back
+scripts/demo.sh              # what is running now
 ```
 
 Refresh the site and the "Under the hood" panel changes from UBI to Hardened Images.
 To start on Hardened Images instead, add `-p BASE=hardened` to `oc process`.
 
-The deployment follows Quay on its own: an ImageStream checks for new builds about
-every 15 minutes, and each new digest rolls out with a normal rolling update. To take
-a new build right now, run `scripts/demo.sh pull`. (Use the script rather than
-`oc set image`, which the cluster would undo.)
-
-**For the full remediation story, an old vulnerable base, the fix arriving as a pull
-request, and the rollout, see [docs/remediation-demo.md](docs/remediation-demo.md).**
+**For Act 2, the remediation, see [docs/remediation-demo.md](docs/remediation-demo.md).**
 
 Remove everything:
 
@@ -245,33 +257,34 @@ A demo that oversells gets found out in the first technical question. So:
   low number as a floor, and use the SBOM package count as a second signal.
 - **One line was enough for this application.** One that shells out, installs packages
   at start-up or relies on a debug shell will need more work first.
-- **A rollout starts from a commit.** In real use the pipeline would write each new
-  image digest into Git, and that commit ships the fix. Here, switching between the
-  UBI and hardened overlays stands in for it.
+- **Dependabot sees fixes, not CVEs,** for container images. The CVE IDs come from the
+  scan the pipeline runs on its pull request.
 - **The database stays on its standard image** in this demo.
-- **Tested so far:** the UBI builds and the one-command deploy. The switch to the
-  hardened builds, the automatic rollout from Quay, the pull request comment, the
-  Argo CD and Argo Rollouts path and the Dependabot configuration have not yet been
-  confirmed end to end. Walk through them once before presenting.
+- **Tested so far:** the builds and the one-command deploy. The pull request comment,
+  the promote workflow, the time machine, the Argo CD and Argo Rollouts path and the
+  Dependabot configuration have not yet been run end to end. Do a full dry run before
+  presenting.
 
 ## Layout
 
 ```
-services/web/            Node.js 24 front end, no dependencies
-services/quote-api/      .NET 10 minimal API, one dependency (Npgsql)
-deploy/acme-insurance.yaml   the whole app in one file: start here
-deploy/db/               PostgreSQL, default-deny network policy
-deploy/base/             plain Deployments, Services and Route
-deploy/overlays/         ubi and hardened, differing only by image tag
-deploy/rollouts/         the same app as Argo Rollouts: blue-green, smoke test, preview
-deploy/live/             the one-line pointer Argo CD watches
-gitops/                  Argo CD Application and the RolloutManager
-.github/workflows/       build, push, SBOM, scan, compare
-.github/dependabot.yml   base image, NuGet and Actions updates
-scripts/demo.sh          day-of-demo helper: status, pull, switch
-scripts/time-machine.sh  pin a base image to an older real build, for the remediation demo
-scripts/                 also: digest pinning and the one-file deploy generator
-docs/remediation-demo.md see it, fix it, ship it, prove it: the full remediation demo
-docs/demo-script.md      a talk track for a ten-minute demo
-docs/gitops-rollouts.md  setup and talk track for the Argo CD and Argo Rollouts path
+services/web/              Node.js 24 front end, no dependencies
+services/quote-api/        .NET 10 minimal API, one dependency (Npgsql)
+deploy/acme-insurance.yaml Act 1: the whole app in one file
+deploy/db/                 PostgreSQL, default-deny network policy
+deploy/base/               plain Deployments, Services and Route
+deploy/overlays/           ubi and hardened, for oc apply -k
+deploy/rollouts/           Act 2: the app as Argo Rollouts (blue-green, smoke test, preview)
+deploy/live/               Act 2: what Argo CD runs (exact digests) and BASE (ubi or hardened)
+gitops/                    Argo CD Application and the RolloutManager
+.github/workflows/         build.yml: build, scan, compare, comment on pull requests
+                           promote.yml: write new digests to deploy/live after a merge
+.github/dependabot.yml     base images (one grouped pull request), NuGet and Actions
+scripts/demo.sh            Act 1: deploy, switch between builds, status, remove
+scripts/time-machine.sh    Act 2: pin base images to older real builds
+scripts/timeline.py        Act 2: pull request to production, in minutes
+scripts/                   also: the live-image writer, digest pinning, the template generator
+docs/demo-script.md        Act 1 talk track
+docs/remediation-demo.md   Act 2 runbook and talk track
+docs/gitops-rollouts.md    Act 2 one-time setup
 ```

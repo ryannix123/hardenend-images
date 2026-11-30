@@ -14,6 +14,10 @@ metadata:
 spec:
   replicas: 2
   revisionHistoryLimit: 3
+  # Going back to one of the last 3 builds skips the smoke test and the pause:
+  # a rollback should be instant, not reviewed.
+  rollbackWindow:
+    revisions: 3
   strategy:
     blueGreen:
       activeService: quote-api
@@ -35,7 +39,7 @@ spec:
     spec:
       containers:
         - name: quote-api
-          image: quay.io/ryan_nix/acme-insurance:quote-api-ubi-latest
+          image: acme-quote-api   # set in deploy/live
           imagePullPolicy: Always
           ports:
             - {containerPort: 8080, name: http}

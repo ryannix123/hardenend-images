@@ -135,8 +135,9 @@
 
   // "2026-08-14 (105 days ago)": an old date before a remediation, a recent one after.
   function age(created) {
-    var d = new Date(created);
-    if (isNaN(d.getTime())) return created;
+    var m = /^(\d{4}-\d{2}-\d{2})/.exec(created || "");
+    if (!m) return created;
+    var d = new Date(m[1] + "T00:00:00Z");
     var days = Math.floor((Date.now() - d.getTime()) / 86400000);
     var when = days <= 0 ? "today" : days === 1 ? "1 day ago" : days + " days ago";
     return d.toISOString().slice(0, 10) + " (" + when + ")";

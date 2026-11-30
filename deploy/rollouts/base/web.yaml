@@ -14,6 +14,10 @@ metadata:
 spec:
   replicas: 2
   revisionHistoryLimit: 3
+  # Going back to one of the last 3 builds skips the smoke test and the pause:
+  # a rollback should be instant, not reviewed.
+  rollbackWindow:
+    revisions: 3
   strategy:
     blueGreen:
       activeService: web                 # customers
@@ -36,7 +40,7 @@ spec:
     spec:
       containers:
         - name: web
-          image: quay.io/ryan_nix/acme-insurance:web-ubi-latest
+          image: acme-web         # set in deploy/live
           imagePullPolicy: Always
           ports:
             - {containerPort: 8080, name: http}

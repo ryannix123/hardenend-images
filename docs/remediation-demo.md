@@ -1,150 +1,150 @@
-# Remediation demo: See it. Fix it. Ship it. Prove it.
+# Act 2: Faster fix
 
-**Objective:** show a real, known vulnerability leave a running application in
-minutes, with two small human decisions and no change window. Then show the
-vulnerabilities that never arrive at all with Hardened Images.
+**Objective:** show a real, critical CVE leave production quickly and safely, using
+only tools the customer already owns: GitHub with Dependabot, and OpenShift GitOps
+(Argo CD and Argo Rollouts), which comes with OpenShift.
 
-Runs on the OpenShift Developer Sandbox: no cluster admin, no operators.
+**The CVE:** CVE-2026-111497 ("node2shell"), a critical flaw in the Brotli code built
+into Node.js. It is the front end (`web`) that is exposed, not the .NET service.
 
-## How it works
+**The honest framing,** and the bridge from Act 1:
 
-| Beat | What the audience sees | What is doing it |
-|---|---|---|
-| **See it** | The app runs on a base image months old. The panel shows the date; Quay shows the findings | `scripts/time-machine.sh` pinned the UBI base to an older real Red Hat build |
-| **Fix it** | A pull request, opened by a bot, with a comment listing exactly which CVEs it removes | Dependabot, plus the pipeline's before-and-after scan |
-| **Ship it** | Merge. The new build rolls out without anyone touching the cluster | The ImageStream notices the new digest on Quay; the Deployment rolls out by itself |
-| **Prove it** | The panel shows a recent base image date; the findings are gone | The app reads the facts from its own containers |
+> Hardened Images would not have stopped this one. It is in Node.js itself, and the
+> hardened image still has Node.js. What they change is how easy it is to see: one
+> finding among a handful, not one among dozens. **Smaller target, so you can find
+> it. Faster fix, so you can pull it.**
 
-Then the closer: switch to Hardened Images and the count drops again, because
-those packages were never shipped.
+Runs on a cluster where you can install OpenShift GitOps (setup:
+[gitops-rollouts.md](gitops-rollouts.md)). Act 1 runs anywhere, including the
+Developer Sandbox ([demo-script.md](demo-script.md)).
 
 ## The day before
 
-**1. Deploy** (if you have not already):
+**1. Turn back the clock** to builds from before Red Hat shipped the Node.js fix. Look
+up the fix date on the CVE page at access.redhat.com and pick a date a few days before it.
 
 ```bash
-oc process -f deploy/acme-insurance.yaml | oc apply -f -
+scripts/time-machine.sh list web ubi          # real builds, with dates
+scripts/time-machine.sh list web hardened
+scripts/time-machine.sh pin web both <YYYY-MM-DD>
+git commit -am "Demo: start from base images before the node2shell fix" && git push
 ```
 
-**2. Turn back the clock.** Pick a "before" build for each UBI base. Older builds
-carry more already-fixed CVEs. Three to six months is a good start.
+The pipeline builds the old images, and the promote workflow writes their digests to
+`deploy/live`. Argo CD rolls them out. Promote the front end once
+(`oc argo rollouts promote web -n acme-insurance`) so the vulnerable build is live.
 
-```bash
-scripts/time-machine.sh list web          # see what exists, with dates
-scripts/time-machine.sh pin web 120       # newest build at least 120 days old
-scripts/time-machine.sh pin quote-api 120
-git commit -am "Demo: start from older base images" && git push
-```
+**2. Check the "before" picture.** In the site's "Under the hood" panel, note the
+Node.js version. In the latest pipeline run, the comparison table shows the findings
+for both builds.
 
-The pipeline rebuilds both services on the old bases and pushes them as
-`web-ubi-latest` and `quote-api-ubi-latest`. When it finishes:
-
-```bash
-scripts/demo.sh pull       # take the old builds now, rather than within 15 minutes
-scripts/demo.sh status     # each service should report an old base image date
-```
+**Check that CVE-2026-111497 appears in the scan.** If Grype does not report it on the
+hardened image, it cannot read that image's package data fully. Say so on stage rather
+than skip it; it is the "scanner counts what it can read" caveat, live.
 
 **3. Get the fix waiting.** In GitHub: **Insights > Dependency graph > Dependabot**,
-then **Check for updates** on the `services/web` and `services/quote-api` entries.
-Dependabot opens a pull request moving each base to the current build. Do not merge.
+**Check for updates** on the Docker entry. Dependabot opens **one** pull request that
+moves both builds of `web` to current base images. Do not merge it.
 
-**4. Check the pull request comment.** The pipeline posts a table: findings in the
-live image against findings in the pull request build, and the critical and high
-CVEs it removes, by ID. **If it says nothing is fixed, go back further** (step 2 with
-a larger number) and try again. The demo must show a real fix, so this is the check
-that matters.
+**4. Check the pull request comment.** It must list **CVE-2026-111497** under
+"Critical and high findings this pull request removes". If not, the "before" date is
+after the fix: go back to step 1 with an earlier date.
 
-**5. Look at Quay.** Open the `web-ubi-latest` tag's security scan. That is the
-"see it" screen.
+**5. Safety.** You are now running a known-vulnerable runtime on purpose. If your
+cluster's routes are reachable from the internet, restrict both routes to your own
+address with the router's IP allow-list annotation, and take the demo down afterwards.
 
-## On the day (8 minutes)
+## On the day (10 minutes)
 
-Open the site an hour before. The Sandbox scales idle apps down, and the first
-request after that is slow.
+Have open: the site (live URL), the Dependabot pull request, Argo CD, and a terminal
+running `oc argo rollouts get rollout web -n acme-insurance --watch`.
 
-### See it (2 minutes)
+### 1. See it (2 minutes)
 
-Open the site. In "Under the hood", read the **Base image built** date out loud:
+Open the site. Read the Node.js version from "Under the hood".
 
-> "This is running on a base image from August. Nothing is broken. It works. That's
-> exactly why it stays running."
+> "This is running a version of Node.js with a critical, published vulnerability. It
+> works fine. That's exactly why things like this stay in production."
 
-Open Quay's scan for the live tag. Pick one critical or high finding.
+Open the comparison table from the last pipeline run. Point at the two rows for `web`.
 
-> "Every one of these already has a fix. The fix is not the hard part. Noticing,
-> rebuilding and finding a window is."
+> "On UBI, node2shell is one finding among [N]. On Hardened Images, one among [M].
+> Hardened Images didn't stop it, because it's in Node.js itself. But which list would
+> you rather triage at 2 a.m.?"
 
-### Fix it (2 minutes)
+### 2. Fix it (2 minutes)
 
-Open Dependabot's pull request.
+Open the Dependabot pull request.
 
-> "Nobody here went looking for this. A bot noticed Red Hat published a newer build
-> and opened a pull request. The pipeline already built it and scanned it."
+> "Nobody went looking for this. Red Hat published fixed images, and a bot opened a
+> pull request. Dependabot doesn't know about the CVE. It knows a newer build exists.
+> You don't track the CVE; you track the fix."
 
-Scroll to the comment. Read the "removes" list.
+Scroll to the pipeline's comment. Read the line for CVE-2026-111497.
 
-> "This is what the change does to what's running, by CVE ID. One line in the diff.
-> That's the review."
+> "The pipeline already built it and compared it with what's running. This is what
+> merging does to production, by CVE ID."
 
-Merge it. That is human decision number one.
+**Merge.** That is human decision one.
 
-### Ship it (2 minutes)
+### 3. Ship it (3 minutes)
 
-The pipeline builds and pushes the fixed image (about three minutes; talk over it,
-or have a second pull request already merged earlier for a service you do not show).
+The build takes a few minutes. Talk over it, then show the promotion commit when it
+lands: *Promote web-hardened-latest sha256:...*
 
-```bash
-scripts/demo.sh pull
-```
+> "That commit is the change record: what changed, when, and which build. Nobody
+> filed a ticket or logged into the cluster."
 
-> "The cluster watches Quay. When the digest moves, it rolls out. Old pods stay up
-> until new ones pass their health checks. No change window, no ticket."
+In Argo CD, click **Refresh** on the application. In the terminal, watch the new
+`web` build start beside the old one and the smoke test run. The pricing service
+promotes itself once its test passes.
 
-Without the `pull`, the cluster picks it up on its own within about 15 minutes.
-Say so; it is the point.
+> "Customers are still on the old build. The new one is running in production, tested,
+> and waiting."
 
-### Prove it (2 minutes)
+Open the **preview** URL. "Under the hood" shows the fixed Node.js version.
 
-Refresh the site. The base image date is recent. Buy a policy: the application
-behaves the same.
-
-Then the closer:
+### 4. Promote (1 minute)
 
 ```bash
-scripts/demo.sh switch hardened
+oc argo rollouts promote web -n acme-insurance
 ```
 
-> "That's remediation: the fix arrived and went out. Now look at what happens when
-> those packages were never in the image to begin with."
+> "Human decision two. One command. And if I'm wrong, going back is a `git revert`
+> and a traffic switch, because the old build is still running."
 
-Show the "Same commit, two base images" table from the latest pipeline run.
+### 5. Prove it (2 minutes)
+
+Refresh the live site: the patched Node.js version. Buy a policy to show nothing else
+changed. Then:
+
+```bash
+scripts/timeline.py <pull request number>
+```
+
+> "From the pull request opening to the fix serving customers: [N] minutes. Two
+> decisions, both recorded in Git. No change window."
+
+Close: **Smaller target. Faster fix.**
 
 ## Reset for the next run
 
-Repeat "The day before", steps 2 to 4. Dependabot will offer the same fix again.
-
 ```bash
-scripts/demo.sh switch ubi
+scripts/time-machine.sh pin web both <the same date>
+git commit -am "Demo: reset to old base images" && git push
 ```
 
-## Where the Argo path fits
-
-On a cluster where you have admin, "ship it" can be Argo CD plus Argo Rollouts:
-the merge becomes a smoke-tested, previewed blue-green rollout, and rollback is
-`git revert`. See [gitops-rollouts.md](gitops-rollouts.md). The Sandbox has neither.
+Promote the old build, then ask Dependabot to check for updates again.
 
 ## Things to know
 
-- **Not yet run end to end.** The ImageStream setup, the pull request comment and
-  the time machine are untested on a cluster and on GitHub. Do a full dry run.
-- **`name:tag@digest` in a FROM line.** The time machine writes this form so
-  Dependabot can see both the tag and the digest. If the Buildah step rejects it,
-  remove the `:tag` part and tell me; Dependabot needs a different setup then.
-- **Dependabot and permissions.** The comment job asks for `pull-requests: write`.
-  GitHub gives Dependabot's pull requests a read-only token unless the workflow asks
-  for more, which this one does. No Quay secrets are needed: pull request builds are
-  never pushed, and the live image is read from the public repository.
-- **Only the UBI build is turned back.** The hardened build stays current, so its row
-  in the pull request comment shows no change.
-- **Rollback** is `oc rollout undo deployment/web`, or revert the merge in Git and let
-  the pipeline rebuild.
+- **Not run end to end yet.** Do a full dry run, including the reset.
+- **Dependabot sees fixes, not CVEs,** for container images. The CVE link comes from
+  the scan in the pull request comment. Dependabot does name CVEs for application
+  packages (NuGet, npm), which is a separate feature.
+- **The clock in `timeline.py` starts when the pull request opens.** In real life,
+  Dependabot checks daily, so add up to a day between Red Hat shipping the image and
+  the pull request appearing. Say that if someone asks about end-to-end time.
+- **Both builds of `web` are turned back,** so the comparison is fair. The .NET service
+  stays current; it still rolls out after the merge because every merge rebuilds both
+  services.
