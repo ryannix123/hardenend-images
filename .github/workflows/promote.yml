@@ -49,7 +49,7 @@ jobs:
        contains(fromJSON('["push", "workflow_dispatch"]'), github.event.workflow_run.event))
     steps:
       - name: Checkout main
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           ref: main
 
