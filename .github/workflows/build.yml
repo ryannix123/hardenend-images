@@ -88,7 +88,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       # The demo's claim is that the two builds differ by one line. Enforce it.
       - name: Check the two Containerfiles differ only in the final FROM line
